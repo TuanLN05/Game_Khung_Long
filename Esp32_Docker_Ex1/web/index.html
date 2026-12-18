@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Khủng long băng rừng</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f5f3e9; color: #1c3830; font: 1rem/1.5 system-ui, sans-serif; }
+  main { width: min(94%, 980px); margin: 32px auto; }
+  header, footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  header { margin-bottom: 20px; }
+  h1 { font: bold clamp(1.8rem, 5vw, 3.8rem)/1.12 Georgia, serif; letter-spacing: -.045em; margin: 0; }
+  .score { text-align: right; }
+  .score span { display: block; color: #486357; font-size: .85rem; }
+  strong { font-size: 1.65rem; line-height: 1; font-variant-numeric: tabular-nums; }
+  .field { position: relative; overflow: hidden; border-radius: 16px; background: #e4ebc9; aspect-ratio: 8 / 3; content-visibility: auto; }
+  canvas { width: 100%; height: 100%; display: block; }
+  footer { margin-top: 14px; flex-wrap: wrap; }
+  #status { border: 1px solid #b7c6b5; border-radius: 2rem; padding: 5px 12px; display: inline-flex; align-items: center; gap: 8px; font-weight: 650; }
+  #status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #476553; }
+  #status[data-phase="Running"]::before { background: #268354; }
+  #status[data-phase="Finshed"]::before { background: #b94c27; }
+  p { margin: 0; }
+  kbd { padding: 1px 6px; border: 1px solid #b7c6b5; border-bottom-width: 2px; border-radius: 4px; font: bold .85em system-ui, sans-serif; }
+  @media (max-width: 540px) { main { width: 95%; } footer { gap: 10px; } }
+</style>
+<main>
+  <header>
+    <h1>Khủng long băng rừng</h1>
+    <div class="score"><span>Điểm</span><strong id="score">0</strong></div>
+  </header>
+  <div class="field" id="field">
+    <canvas width="1600" height="600" aria-label="Khủng long nhảy qua đá trên đường rừng"></canvas>
+  </div>
+  <footer>
+    <span id="status" role="status">Đang kết nối</span>
+    <p id="hint">Giữ <kbd>BOOT</kbd> 2 giây để bắt đầu.</p>
+  </footer>
+</main>
+<script>
+'use strict';
+const ctx = document.querySelector('canvas').getContext('2d');
+const field = document.querySelector('#field');
+const statusLabel = document.querySelector('#status');
+const hint = document.querySelector('#hint');
+const score = document.querySelector('#score');
+const ground = 239;
+const messages = {
+  Ready:   ['Sẵn sàng', 'Giữ <kbd>BOOT</kbd> 2 giây để bắt đầu.'],
+  Running: ['Đang chạy', 'Nhấn <kbd>BOOT</kbd> để nhảy qua đá.'],
+  Finshed: ['Va chạm!', 'Đèn D2 nháy trong 3 giây.'],
+  Offline: ['Mất kết nối', 'Kết nối lại Wi-Fi Dino-ESP32 để tiếp tục.']
+};
+let scene = {phase: 'Ready', score: 0, lift: 0, vy: 0, rockX: 748, rockHeight: 32, speed: 255, distance: 0};
+let receivedAt = 0;
+let online = false;
+
+function statusFor(phase) {
+  if (statusLabel.dataset.phase === phase) return;
+  statusLabel.dataset.phase = phase;
+  statusLabel.textContent = messages[phase][0];
+  hint.innerHTML = messages[phase][1];
+}
+
+function polygon(points, color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(points[0], points[1]);
+  for (let i = 2; i < points.length; i += 2) ctx.lineTo(points[i], points[i + 1]);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function oval(x, y, rx, ry, color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function landscape(distance) {
+  ctx.fillStyle = '#eeeccf';
+  ctx.fillRect(0, 0, 800, 300);
+  oval(628, 76, 38, 38, '#efb663');
+  polygon([0,143, 65,122, 132,137, 242,75, 290,103, 338,88, 444,139, 534,105,
+           612,132, 712,85, 800,110, 800,241, 0,241], '#b9cfaa');
+  polygon([0,165, 88,126, 138,151, 209,119, 308,164, 395,119, 465,153, 548,127,
+           657,165, 745,122, 800,143, 800,241, 0,241], '#8eb6a0');
+  // Three staggered rows repeat seamlessly as the world moves.
+  for (let row = 0; row < 3; row++) {
+    const gap = 47 + row * 9;
+    const shift = distance * (.09 + row * .09);
+    const base = 183 + row * 24;
+    const color = ['#7ca891', '#639480', '#477b65'][row];
+    for (let i = Math.floor(shift / gap) - 1; i <= Math.floor((800 + shift) / gap) + 1; i++) {
+      const x = i * gap - shift;
+      const height = 18 + (1 + Math.cos(i * 5 + row)) * 11 + row * 4;
+      polygon([x-gap*.7,base+12, x-6,base-height*.5, x-13,base-height*.5+2,
+               x,base-height, x+13,base-height*.49, x+7,base-height*.5,
+               x+gap*.7,base+12], color);
+    }
+    ctx.fillStyle = color;
+    ctx.fillRect(0, base+10, 800, ground-base);
+  }
+  ctx.fillStyle = '#d9ad73';
+  ctx.fillRect(0, ground, 800, 300-ground);
+  ctx.fillStyle = '#845f46';
+  ctx.fillRect(0, ground, 800, 3);
+  for (let row = 0; row < 2; row++) {
+    const gap = 53 + row * 19;
+    for (let x = -(distance + row*29) % gap; x < 800; x += gap) {
+      ctx.fillStyle = row ? '#c29664' : '#bd905d';
+      ctx.fillRect(x, 254 + row * 23, 7 + row * 7, 2);
+    }
+  }
+}
+
+function drawDino(lift, distance) {
+  const running = scene.phase === 'Running';
+  const stride = running && lift === 0 ? Math.sin(distance * .11) * 3 : 0;
+  oval(121, ground+1, 21 - Math.min(lift*.08, 9), 3, '#846744');
+  ctx.save();
+  ctx.translate(84, ground-lift);
+  // The rear legs and plates sit behind the body.
+  polygon([19,-15, 26,-15, 26+stride,-2, 20+stride,-2], '#22594d');
+  polygon([42,-15, 48,-15, 49-stride,-2, 43-stride,-2], '#22594d');
+  polygon([12,-21, 19,-35, 27,-25, 32,-43, 41,-27, 48,-41, 55,-25], '#cb713f');
+  polygon([0,-25, 18,-20, 25,-29, 43,-32, 52,-26, 54,-34, 65,-34, 70,-28,
+           70,-20, 58,-17, 54,-12, 46,-8, 24,-9, 14,-15], '#276d56');
+  polygon([19,-18, 53,-18, 45,-10, 26,-11], '#559067');
+  polygon([25,-14, 32,-13, 31-stride,-3, 34-stride,0, 24-stride,0], '#316c53');
+  polygon([47,-15, 54,-17, 54+stride,-3, 57+stride,0, 47+stride,0], '#316c53');
+  oval(62,-28, 2.4,2.4, '#faf1cc');
+  oval(62.5,-28, 1.2,1.2, '#233b32');
+  ctx.restore();
+}
+
+function drawRock(x, h) {
+  ctx.save();
+  ctx.translate(x, ground);
+  polygon([0,0, 3,-h*.5, 12,-h, 23,-h*.94, 33,-h*.55, 36,0], '#535d52');
+  polygon([3,-h*.5, 12,-h, 23,-h*.94, 18,-h*.49], '#849080');
+  polygon([18,-h*.49, 23,-h*.94, 33,-h*.55, 36,0, 22,0], '#434d47');
+  ctx.restore();
+}
+
+function draw(now) {
+  // Briefly predict between Wi-Fi snapshots. A delayed packet cannot send the scene far ahead.
+  const dt = online && scene.phase === 'Running' ? Math.min(.055, Math.max(0, now-receivedAt) / 1000) : 0;
+  const distance = scene.distance + scene.speed * dt;
+  const lift = Math.max(0, scene.lift + scene.vy * dt - 700 * dt * dt);
+  ctx.setTransform(2, 0, 0, 2, 0, 0);
+  landscape(distance);
+  drawDino(lift, distance);
+  drawRock(scene.rockX - scene.speed * dt, scene.rockHeight);
+}
+
+let timer, frame, pending;
+let skipped = false;
+function animate(now) {
+  draw(now);
+  frame = requestAnimationFrame(animate);
+}
+async function poll() {
+  const request = new AbortController();
+  pending = request;
+  const timeout = setTimeout(() => request.abort(), 1200);
+  try {
+    const response = await fetch('/state', {cache: 'no-store', signal: request.signal});
+    if (!response.ok) throw Error('HTTP ' + response.status);
+    const next = await response.json();
+    if (pending !== request) return;
+    scene = next;
+    receivedAt = performance.now();
+    online = true;
+    score.textContent = scene.score;
+    statusFor(scene.phase);
+  } catch {
+    if (pending !== request) return;
+    online = false;
+    statusFor('Offline');
+  } finally {
+    clearTimeout(timeout);
+    if (pending === request) {
+      pending = null;
+      cancelAnimationFrame(frame);
+      draw(performance.now());
+      if (online && scene.phase === 'Running') frame = requestAnimationFrame(animate);
+      timer = setTimeout(poll, online ? (scene.phase === 'Running' ? 32 : 100) : 700);
+    }
+  }
+}
+function syncVisibility() {
+  clearTimeout(timer);
+  cancelAnimationFrame(frame);
+  if (pending) pending.abort();
+  pending = null;
+  if (!document.hidden && !skipped) poll();
+}
+document.addEventListener('visibilitychange', syncVisibility);
+field.addEventListener('contentvisibilityautostatechange', event => {
+  skipped = event.skipped;
+  syncVisibility();
+});
+draw(performance.now());
+syncVisibility();
+</script>
+</html>

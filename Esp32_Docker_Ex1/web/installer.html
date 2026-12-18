@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Cài game Khủng long băng rừng</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    background: #f5f3e9; color: #1c3830; margin: 0;
+    font: 1rem/1.55 system-ui, sans-serif;
+  }
+  main { width: min(92%, 880px); margin: clamp(24px, 8vh, 96px) auto; }
+  h1 { font: bold clamp(2rem, 6vw, 3.6rem)/1.1 Georgia, serif; letter-spacing: -.04em; margin: 0; }
+  h2 { margin: 0 0 16px; font-size: 1.3rem; line-height: 1.3; }
+  p { margin: 10px 0 16px; }
+  .guide { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin: 28px 0 20px; }
+  section { background: #fffef8; border: 1px solid #cbd3c5; border-radius: 16px; padding: clamp(18px, 3vw, 30px); }
+  section + section { background: #e5eedf; }
+  .warning { color: #874120; }
+  button, .play {
+    display: block; width: 100%; text-align: center; border: 0; border-radius: 9px;
+    color: white; background: #21634e; font: inherit; font-weight: 650;
+    padding: 12px; cursor: pointer; text-decoration: none;
+  }
+  .play { color: #184b3c; background: transparent; box-shadow: inset 0 0 0 1px #21634e; }
+  button:enabled:hover { background: #134637; }
+  button:disabled { cursor: default; background: #526e62; }
+  .play:hover { background: #d5e5cd; }
+  progress { width: 100%; margin-top: 14px; accent-color: #21634e; }
+  #status { margin-bottom: 0; }
+  #status[data-error] { color: #973913; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 14px 0; }
+  dd { margin: 0; font-weight: bold; user-select: all; }
+  summary { font-weight: 650; cursor: pointer; }
+  details { margin-top: 14px; }
+  @media (max-width: 750px) { .guide { grid-template-columns: 1fr; } }
+</style>
+<main>
+  <h1>Khủng long băng rừng</h1>
+  <p>Dành cho bo DOIT ESP32 DevKit V1 có 4 MB flash. Dùng Chrome hoặc Edge trên máy tính để nạp qua USB.</p>
+  <div class="guide">
+    <section>
+      <h2>Nạp game vào ESP32</h2>
+      <p>Cắm bo bằng cáp USB truyền dữ liệu. Đóng Serial Monitor và các ứng dụng đang dùng cổng USB của bo.</p>
+      <p class="warning" id="warning"><strong>Game sẽ ghi đè chương trình cũ trên bo.</strong> Chọn đúng cổng USB của ESP32 khi trình duyệt hỏi.</p>
+      <button id="install" aria-describedby="warning" disabled>Nạp game qua USB</button>
+      <progress id="progress" aria-label="Tiến độ nạp game" max="100" hidden></progress>
+      <p role="status" id="status">Đang mở công cụ nạp…</p>
+    </section>
+    <section>
+      <h2>Chơi trên máy tính</h2>
+      <p>Sau khi nạp xong, mỗi lần chơi bạn chỉ cần cấp nguồn cho bo và kết nối máy tính với Wi-Fi của game.</p>
+      <dl>
+        <dt>Wi-Fi</dt><dd>Dino-ESP32</dd>
+        <dt>Mật khẩu</dt><dd>choikhunglong</dd>
+      </dl>
+      <p>Chọn giữ kết nối nếu máy báo mạng này không có Internet.</p>
+      <a class="play" href="http://192.168.4.1/" target="_blank" rel="noopener">Mở game tại 192.168.4.1</a>
+      <p>Giữ <strong>BOOT 2 giây</strong> để bắt đầu, thả ra rồi nhấn từng lần để nhảy. Khi va vào đá, đợi LED D2 nháy xong trong 3 giây rồi giữ BOOT để chơi lại.</p>
+    </section>
+  </div>
+  <details>
+    <summary>Máy tính chưa nhận bo hoặc nạp bị gián đoạn?</summary>
+    <p>Thử cáp USB truyền dữ liệu khác. Nếu chưa thấy cổng mới khi cắm bo, kiểm tra driver USB theo chip trên bo, thường là CP210x hoặc CH340.</p>
+    <p>Nếu đã có cổng nhưng kết nối thất bại, giữ BOOT, nhấn rồi thả EN, bấm nạp lại và chọn cổng. Thả BOOT khi thanh tiến độ xuất hiện.</p>
+    <p>Nếu nạp bị gián đoạn, cắm lại USB và nạp từ đầu. Nếu đã nạp xong mà chưa thấy Wi-Fi, thả BOOT rồi nhấn EN một lần.</p>
+  </details>
+</main>
+<script type="module">
+  import { ESPLoader, Transport } from './esptool.js';
+
+  // Địa chỉ nạp của PlatformIO cho DOIT ESP32 DevKit V1.
+  const images = [
+    { name: 'bootloader.bin', address: 0x1000 },
+    { name: 'partitions.bin', address: 0x8000 },
+    { name: 'boot_app0.bin', address: 0xe000 },
+    { name: 'firmware.bin', address: 0x10000 }
+  ];
+  const button = document.querySelector('#install');
+  const status = document.querySelector('#status');
+  const progress = document.querySelector('#progress');
+
+  async function readAsset(name) {
+    const response = await fetch(name, { cache: 'no-store' });
+    if (!response.ok) throw new Error('Không tải được ' + name);
+    return response;
+  }
+
+  // Tải đầy đủ trước khi mở cổng USB để quá trình ghi không phụ thuộc mạng.
+  async function loadImages() {
+    const response = await readAsset('checksums.md5');
+    const checksums = new Map();
+    for (const line of (await response.text()).trim().split('\n')) {
+      const [hash, name] = line.split(/\s+/);
+      checksums.set(name, hash);
+    }
+    return Promise.all(images.map(async ({name, address}) => {
+      const binary = await readAsset(name);
+      const data = new Uint8Array(await binary.arrayBuffer());
+      const md5 = checksums.get(name);
+      if (!data.length || data.length % 4 || !/^[0-9a-f]{32}$/.test(md5)) {
+        throw new Error('Dữ liệu không hợp lệ trong ' + name);
+      }
+      return {address, data, md5};
+    }));
+  }
+
+  async function writeGame(loader, files) {
+    const total = files.reduce((sum, file) => sum + file.data.length, 0);
+    let completed = 0;
+    progress.hidden = false;
+    progress.value = 0;
+    status.textContent = 'Đang nạp game. Giữ nguyên cáp USB.';
+    for (const file of files) {
+      await loader.writeFlash({
+        fileArray: [file],
+        flashMode: 'keep', flashSize: 'keep', flashFreq: 'keep',
+        eraseAll: false, compress: true,
+        reportProgress(index, written, size) {
+          const bytes = completed + file.data.length * written / size;
+          progress.value = Math.floor(99 * bytes / total);
+        }
+      });
+      completed += file.data.length;
+    }
+    status.textContent = 'Đang kiểm tra dữ liệu trên bo…';
+    for (const file of files) {
+      const checksum = await loader.flashMd5sum(file.address, file.data.length);
+      if (checksum !== file.md5) throw new Error('Flash checksum mismatch');
+    }
+    progress.value = 100;
+  }
+
+  async function install(files) {
+    button.disabled = true;
+    progress.hidden = true;
+    status.removeAttribute('data-error');
+    status.textContent = 'Chọn cổng USB của ESP32 rồi bấm Kết nối.';
+    let transport;
+    let written = false;
+    try {
+      const port = await navigator.serial.requestPort();
+      transport = new Transport(port);
+      const loader = new ESPLoader({ transport, baudrate: 115200 });
+      status.textContent = 'Đang nhận diện bo ESP32…';
+      await loader.main();
+      if (loader.chip.CHIP_NAME !== 'ESP32' || loader.secureDownloadMode) {
+        status.textContent = 'Bo này không tương thích với bản game cho ESP32 DevKit V1.';
+        status.setAttribute('data-error', '');
+        return;
+      }
+      const size = await loader.detectFlashSize();
+      if (!size || loader.flashSizeBytes(size) < 4 * 1024 * 1024) {
+        status.textContent = 'Cần bo ESP32 có ít nhất 4 MB bộ nhớ flash.';
+        status.setAttribute('data-error', '');
+        return;
+      }
+      await writeGame(loader, files);
+      written = true;
+      await loader.after('hard_reset');
+      status.textContent = 'Đã nạp và kiểm tra xong. Kết nối Wi-Fi Dino-ESP32 để chơi.';
+    } catch (error) {
+      if (!transport && error.name === 'NotFoundError') {
+        status.textContent = 'Bạn đã hủy chọn cổng. Bấm nạp khi sẵn sàng.';
+      } else if (written) {
+        status.textContent = 'Đã nạp xong. Thả BOOT rồi nhấn EN một lần để khởi động game.';
+      } else {
+        progress.hidden = true;
+        status.setAttribute('data-error', '');
+        status.textContent = 'Nạp chưa thành công. Kiểm tra cáp và cổng USB theo hướng dẫn bên dưới rồi thử lại.';
+        console.error(error);
+      }
+    } finally {
+      if (transport) await transport.disconnect().catch(console.warn);
+      button.disabled = written;
+      if (written) button.textContent = 'Đã nạp game';
+    }
+  }
+
+  if (!navigator.serial) {
+    status.textContent = 'Hãy mở trang tại localhost bằng Chrome hoặc Edge trên máy tính có hỗ trợ Web Serial.';
+  } else {
+    try {
+      const files = await loadImages();
+      button.addEventListener('click', () => install(files));
+      button.disabled = false;
+      status.textContent = 'Giữ cáp USB kết nối đến khi nạp xong.';
+    } catch (error) {
+      status.setAttribute('data-error', '');
+      status.textContent = 'Chưa tải đủ firmware. Kiểm tra container Docker và tải lại trang.';
+      console.error(error);
+    }
+  }
+</script>
+</html>
