@@ -16,7 +16,7 @@ Giữ terminal mở và truy cập [trang nạp game](http://localhost:8080) tr�
 ## Nạp và chơi
 
 1. Cắm bo và đóng Serial Monitor. Bấm **Nạp game qua USB** rồi chọn cổng của ESP32. Thao tác này ghi đè chương trình cũ trên bo.
-2. Chờ thông báo đã nạp và kiểm tra xong. Bạn có thể nhấn `Ctrl+C` trong terminal để dừng container.
+2. Thả BOOT nếu đang giữ và chờ trang nạp báo `ESP32 đã báo Ready`. Nếu trang xác nhận đã ghi đúng firmware nhưng chưa nhận được `Ready`, thả BOOT, nhấn rồi thả EN một lần và tìm Wi-Fi ở bước 3. Bạn có thể nhấn `Ctrl+C` trong terminal để dừng container sau khi trang nạp kiểm tra xong.
 3. Kết nối Wi-Fi `Dino-ESP32` với mật khẩu `choikhunglong`. Mở [game trên ESP32](http://192.168.4.1).
 4. Giữ BOOT 2 giây để bắt đầu, thả ra rồi nhấn mỗi lần cần nhảy. Khi va chạm, đợi LED D2 nháy xong rồi giữ BOOT 2 giây để chơi lại.
 

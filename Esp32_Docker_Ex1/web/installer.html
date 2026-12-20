@@ -132,6 +132,25 @@
     progress.value = 100;
   }
 
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+  async function bootGame(transport) {
+    // Release GPIO0 and pulse EN. esptool-js 0.7.1 hard_reset only releases RTS.
+    await transport.setSignals(false, true);
+    await wait(120);
+    transport.flushInput();
+    await transport.setSignals(false, false);
+
+    // esptool's read loop owns the serial reader until disconnect().
+    const decoder = new TextDecoder();
+    const deadline = performance.now() + 8000;
+    while (performance.now() < deadline) {
+      if (/^Ready\r?\n/m.test(decoder.decode(transport.peek()))) return true;
+      await wait(100);
+    }
+    return false;
+  }
+
   async function install(files) {
     button.disabled = true;
     progress.hidden = true;
@@ -158,13 +177,19 @@
       }
       await writeGame(loader, files);
       written = true;
-      await loader.after('hard_reset');
-      status.textContent = 'Đã nạp và kiểm tra xong. Kết nối Wi-Fi Dino-ESP32 để chơi.';
+      status.textContent = 'Đã kiểm tra firmware. Thả BOOT và chờ ESP32 khởi động…';
+      if (await bootGame(transport)) {
+        status.textContent = 'ESP32 đã báo Ready. Kết nối Wi-Fi Dino-ESP32 để chơi.';
+      } else {
+        status.setAttribute('data-error', '');
+        status.textContent = 'Đã ghi đúng firmware nhưng chưa nhận được Ready. Thả BOOT, nhấn EN một lần rồi tìm Wi-Fi Dino-ESP32.';
+      }
     } catch (error) {
       if (!transport && error.name === 'NotFoundError') {
         status.textContent = 'Bạn đã hủy chọn cổng. Bấm nạp khi sẵn sàng.';
       } else if (written) {
-        status.textContent = 'Đã nạp xong. Thả BOOT rồi nhấn EN một lần để khởi động game.';
+        status.setAttribute('data-error', '');
+        status.textContent = 'Đã ghi đúng firmware. Thả BOOT rồi nhấn EN một lần để khởi động game.';
       } else {
         progress.hidden = true;
         status.setAttribute('data-error', '');
